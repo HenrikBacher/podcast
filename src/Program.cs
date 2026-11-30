@@ -1,6 +1,25 @@
 using System.IO.Compression;
 using Microsoft.AspNetCore.ResponseCompression;
 
+// Container liveness probe. The runtime image has no shell or wget, so the app probes
+// itself: `./DrPodcast healthcheck` GETs /health and maps success to exit code 0.
+// Runs before anything else, so it needs no API key or other configuration.
+if (args is ["healthcheck", ..])
+{
+    var port = (Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS") ?? "8080")
+        .Split(';', ',')[0];
+    try
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        using var resp = await http.GetAsync($"http://127.0.0.1:{port}/health");
+        return resp.IsSuccessStatusCode ? 0 : 1;
+    }
+    catch
+    {
+        return 1;
+    }
+}
+
 // Web server mode: serve static feeds + periodic background regeneration
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
@@ -90,3 +109,5 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.Run();
+
+return 0;
