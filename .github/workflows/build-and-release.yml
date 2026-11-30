@@ -64,7 +64,13 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         shell: pwsh
         run: |
-          $latestTag = git describe --tags --abbrev=0 2>$null
+          # The highest vX.Y.Z tag, not `git describe`: describe returns the nearest tag, and when
+          # two tags sit on one commit it can return the lower one. That happened with v2.0.142 and
+          # v2.0.143, and every release from Nov 11 to Nov 30 2026 then came out as v2.0.143 again,
+          # overwriting that image tag each time. Pre-release tags (v2.1.0-pr.…) are skipped.
+          $latestTag = git tag --list 'v*' --sort=-v:refname |
+            Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+            Select-Object -First 1
           if (-not $latestTag) {
             $latestTag = "v0.1.0"
             Write-Host "No tags found, using default: $latestTag"
@@ -132,6 +138,12 @@ jobs:
             $nextVersion = Get-NextVersion $major $minor $patch $bumpType
             $version = "$nextVersion-pr$prNumber-$shortSha"
             Write-Host "PR #${prNumber}: $version"
+          }
+
+          # A release must never reuse a version: the image tag would be overwritten and the
+          # GitHub release silently updated instead of created.
+          if ($isRelease -eq "true" -and (git tag --list "v$version")) {
+            throw "Tag v$version already exists; refusing to overwrite its image and release."
           }
 
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -237,6 +249,9 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.determine-version.outputs.version-tag }}
+          # Tag the commit that was built. Without this the tag goes on the default branch's
+          # HEAD at release time, which can be a later commit (or one that already has a tag).
+          target_commitish: ${{ github.sha }}
           name: Release ${{ needs.determine-version.outputs.version-tag }}
           body: |
             ## Release ${{ needs.determine-version.outputs.version }}
